@@ -54,8 +54,8 @@
   <section class="screen active center" id="s-login">
     <h1>Welcome to Rold's life</h1>
     <div class="card">
-      <button class="login" id="btnLogin">Continue with Google</button>
-      <p class="muted" id="loginNote" style="font-size:.85rem;margin:10px 0 0"></p>
+      <button class="login" id="btnLogin" disabled>Continue with Google</button>
+      <p class="muted" id="loginNote" style="font-size:.85rem;margin:10px 0 0">Checking your login…</p>
     </div>
   </section>
 
@@ -93,13 +93,11 @@
    Firebase settings (Firebase console > Project settings > Your apps)
    ===================================================== */
 window.FIREBASE_CONFIG = {
-  apiKey: 'AIzaSyDMBZd0snq8SDoGPfuSqCI9mXQoRUZ4cA8',
-  authDomain: 'life-38060.firebaseapp.com',
-  projectId: 'life-38060',
-  appId: '1:290543100874:web:0c96d26953f7c4acb92533'
+  apiKey: 'AIzaSyAUobhFYC-K98aicfGgpZHYGF-0QhldFLs',
+  authDomain: 'life-616c2.firebaseapp.com',
+  projectId: 'life-616c2',
+  appId: '1:100076788020:web:0739ff35eade6eac626d61'
 };
-const FIREBASE_READY = !!window.FIREBASE_CONFIG.apiKey;
-function sendToServer(event, data) { console.log('[send]', event, data); }
 
 /* =====================================================
    Helpers / storage
@@ -127,31 +125,18 @@ function go(name) {
 /* =====================================================
    Profile + Google sync
    ===================================================== */
-let profile = store.get('pr_profile', null);
+let profile = null;   // filled by Firebase only
 
-function setProfile(p) {
-  profile = p; store.set('pr_profile', p);
-  greet(); visit();
-  go('about');
-}
-
-function demoMode() {
-  $('loginNote').textContent = 'Demo mode: add your Firebase settings (FIREBASE_CONFIG) to enable real Google login.';
-}
-if (!FIREBASE_READY) demoMode();
-
-// Firebase calls this when someone is signed in or out, including when the page reloads
+// Firebase calls this on sign in, sign out, and page reload
 window.onAuthChange = user => {
-  if (user) {
-    const p = { id: user.uid, name: user.displayName || 'Google user', picture: user.photoURL || '', provider: 'google' };
-    if (!profile || profile.provider !== 'google' || profile.id !== p.id) setProfile(p);
-    else { greet(); visit(); }
-    cloud.isAdmin().then(ok => { $('btnAdminOpen').style.display = ok ? '' : 'none'; });
-  } else if (profile && profile.provider === 'google') logoutLocal();
+  $('btnLogin').disabled = false;
+  $('loginNote').textContent = '';
+  if (!user) { if (profile) logoutLocal(); return; }
+  profile = { id: user.uid, name: user.displayName || 'Google user' };
+  greet(); visit(); go('about');
+  cloud.isAdmin().then(ok => { $('btnAdminOpen').style.display = ok ? '' : 'none'; });
 };
 $('btnLogin').onclick = () => {
-  if (!FIREBASE_READY) return setProfile({ id: 'demo', name: 'Demo User', picture: '', provider: 'demo' });
-  if (!window.cloud) return alert('Still loading. Try again in a moment.');
   $('btnLogin').disabled = true;
   cloud.signIn()
     .catch(e => alert('Google login failed: ' + (e.message || e.code)))
@@ -231,7 +216,6 @@ function saveScore() {
     scores.push({ n: profile ? profile.name : 'Player', s: score });
     scores.sort((a, b) => b.s - a.s); scores = scores.slice(0, 5);
     store.set('pr_scores', scores); hi = scores[0].s;
-    sendToServer('score', { user: profile, score });
   }
 }
 
@@ -964,23 +948,23 @@ function loop(t) {
 
 /* =====================================================
    Records, admin, boot
-   (saved in this browser only)
+   (accounts and visits are saved in Firestore)
    ===================================================== */
-function greet() { $('helloName').textContent = profile.provider === 'demo' ? 'User' : profile.name.split(' ')[0]; }
+function greet() { $('helloName').textContent = profile.name.split(' ')[0]; }
 function logoutLocal() {
-  profile = null; store.del('pr_profile'); counted = false;
+  profile = null; visitJob = null;
+  $('report').textContent = '';
   $('btnAdminOpen').style.display = 'none';
   go('login');
 }
-let counted = false;
+let visitJob = null;   // plays wait for the visit to be saved first
 function visit() {
-  if (counted || !profile || profile.provider !== 'google') return;
-  counted = true;
-  cloud.visit().catch(e => console.warn('Visit not saved', e));
+  if (visitJob || !profile) return;
+  visitJob = cloud.visit().catch(e => console.warn('Visit not saved', e));
 }
 function countPlay() {
-  if (!profile || profile.provider !== 'google') return;
-  cloud.play().catch(e => console.warn('Play not saved', e));
+  if (!profile) return;
+  Promise.resolve(visitJob).then(() => cloud.play()).catch(e => console.warn('Play not saved', e));
 }
 function line(box, who, text) {
   const p = document.createElement('p'); p.className = who; p.textContent = text;
@@ -1010,10 +994,8 @@ $('btnAdmin').onclick = async () => {
 };
 $('btnBack').onclick = () => { $('report').textContent = ''; go('about'); };
 $('btnAdminOpen').onclick = () => go('admin');
-$('btnLogout').onclick = () => { if (profile && profile.provider === 'google') cloud.signOut(); else logoutLocal(); };
+$('btnLogout').onclick = () => cloud.signOut();
 
-if (profile && (profile.provider === 'facebook' || (profile.provider === 'google' && !FIREBASE_READY))) { profile = null; store.del('pr_profile'); }
-if (profile) { greet(); go('about'); }   // visits are counted once Firebase confirms the login
 </script>
 
 <script type="module">
@@ -1021,7 +1003,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFirestore, doc, getDoc, setDoc, addDoc, updateDoc, getDocs, collection, query, orderBy, limit, increment, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
-if (window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.apiKey) {
+{
   const app = initializeApp(window.FIREBASE_CONFIG);
   const auth = getAuth(app), db = getFirestore(app);
   let visitRef = null;                       // this page session's visit record
@@ -1054,7 +1036,7 @@ if (window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.apiKey) {
       await Promise.all(jobs);
     },
 
-    // admin = an account that has a document in the "admins" collection (you add it by hand, see README)
+    // admin = an account that has a document in the "admins" collection (add it by hand in the Firebase console)
     async isAdmin() {
       const u = auth.currentUser; if (!u) return false;
       if (u.emailVerified && (u.email || '').toLowerCase() === 'roldcoder443@gmail.com') return true;   // owner account
